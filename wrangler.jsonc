@@ -18,7 +18,7 @@
     {
       "class_name": "PackingSlip",
       "image": "./Dockerfile",
-      "instance_type": "lite",
+      "instance_type": "basic",
       "max_instances": 1
     }
   ],
@@ -36,6 +36,15 @@
       "new_sqlite_classes": [
         "PackingSlip"
       ]
+    }
+  ],
+  "rules": [
+    {
+      "type": "Data",
+      "globs": [
+        "**/*.pdf"
+      ],
+      "fallthrough": true
     }
   ]
 }

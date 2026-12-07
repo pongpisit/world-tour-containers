@@ -1,6 +1,4 @@
 *
 !Dockerfile
-!fixtures/
-!fixtures/packing-slip.pdf
 !container/
 !container/report.py
