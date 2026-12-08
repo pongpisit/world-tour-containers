@@ -9,9 +9,6 @@
     "build": "node prepare-build.mjs",
     "deploy": "wrangler deploy"
   },
-  "dependencies": {
-    "@cloudflare/containers": "0.3.7"
-  },
   "devDependencies": {
     "wrangler": "4.169.1"
   }

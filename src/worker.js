@@ -1,11 +1,55 @@
-import { Container } from "@cloudflare/containers";
+import { DurableObject } from "cloudflare:workers";
 import { LabError, json, labWorker } from "./protocol.js";
 import packingSlip from "../fixtures/packing-slip.pdf";
 
-export class PackingSlip extends Container {
-  defaultPort = 8080;
-  sleepAfter = "2m";
-  enableInternet = false;
+const PARSER_PORT = 8080;
+
+// The Durable Object Container API: this Durable Object owns the parser container.
+// It starts the container on the first request, forwards HTTP to the parser, and
+// lets Cloudflare stop the container after a quiet spell.
+export class PackingSlip extends DurableObject {
+  // How long the parser keeps running after the last request; then Cloudflare stops it.
+  inactivityTimeoutMs = 2 * 60 * 1000;
+  starting;
+
+  constructor(ctx, env) {
+    super(ctx, env);
+    // A Durable Object that restarts, for example after a deploy, loses its timeout: set it again.
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(this.inactivityTimeoutMs));
+    }
+  }
+
+  async fetch(request) {
+    // Concurrent requests share one startup and readiness check.
+    this.starting ??= this.startAndWait().finally(() => { this.starting = undefined; });
+    await this.starting;
+    const url = new URL(request.url);
+    url.protocol = "http:";
+    url.host = "container";
+    const forwarded = new Request(url, request);
+    forwarded.headers.delete("host");
+    return this.ctx.container.getTcpPort(PARSER_PORT).fetch(forwarded);
+  }
+
+  // start() returns before the container accepts requests, so wait for the parser to answer.
+  async startAndWait() {
+    const container = this.ctx.container;
+    // With the default scheduling policy, the image and instance size come from wrangler.jsonc.
+    if (!container.running) container.start();
+    await container.setInactivityTimeout(this.inactivityTimeoutMs);
+    const port = container.getTcpPort(PARSER_PORT);
+    for (let attempt = 0; attempt < 150; attempt++) {
+      try {
+        const response = await port.fetch("http://container/", { signal: AbortSignal.timeout(1000) });
+        await response.body?.cancel();
+        return; // Any HTTP answer means the parser is listening.
+      } catch {
+        await scheduler.wait(200);
+      }
+    }
+    throw new Error("The parser container did not start in time. Wait a few minutes and retry.");
+  }
 }
 
 async function check(env) {
@@ -58,6 +102,6 @@ async function uploadedPdf(request) {
 export default labWorker(check, {
   // The sample slip, or a scanned copy of it with no text layer.
   "GET /ctf/ocr": async (request, env) => json(await ocr(env, packingSlip, new URL(request.url).searchParams.get("scan") === "1")),
-  // A PDF the learner uploads. The route is behind the lab key and the PDF is not stored.
+  // A PDF the learner uploads. It is not stored, and /app/api/ocr only answers the app page.
   "POST /ctf/ocr": async (request, env) => json(await ocr(env, await uploadedPdf(request), false)),
 });
